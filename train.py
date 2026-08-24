@@ -33,6 +33,7 @@ def train(args):
     print(f"Learning Rate:    {args.alpha}")
     print(f"Discount Factor:  {args.gamma}")
     print(f"Epsilon Decay:    {args.epsilon_decay}")
+    print(f"Map Layout:       {args.map}")
     print(f"Reward Profile:   {reward_config.name}")
     print(f"  - Clean Reward:     +{reward_config.reward_clean}")
     print(f"  - Step Penalty:     {reward_config.penalty_step}")
@@ -45,7 +46,7 @@ def train(args):
     env = RoombaEnvironment(
         width=20,
         height=15,
-        use_preset_map=True,
+        map_layout=args.map,
         max_steps=args.max_steps,
         reward_config=reward_config
     )
@@ -227,6 +228,7 @@ if __name__ == "__main__":
     parser.add_argument("--save-path", type=str, default="trained_q_table.pkl", help="Path to save trained Q-table")
     parser.add_argument("--plot-path", type=str, default="training_results.png", help="Path to save training plot")
     parser.add_argument("--resume", action="store_true", help="Resume from existing model file if present")
+    parser.add_argument("--map", type=str, default="apartment", choices=["apartment", "l_shaped", "open_arena", "maze", "random"], help="Room layout shape")
     
     # Reward shaping flags
     parser.add_argument("--preset", type=str, default=None, choices=["balanced", "speed_focused", "safety_first", "sparse_rewards"], help="Use a named reward profile")

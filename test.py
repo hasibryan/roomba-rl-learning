@@ -11,11 +11,12 @@ from q_learning_agent import QLearningAgent
 
 
 class RoombaEnvironment:
-    """Environment for the Roomba vacuum cleaner simulation with room layouts, charging, and RL support."""
+    """Environment for the Roomba vacuum cleaner simulation with multiple room layouts, charging, and RL support."""
     
     # Action space: 0: UP, 1: RIGHT, 2: DOWN, 3: LEFT
     ACTIONS = [(0, -1), (1, 0), (0, 1), (-1, 0)]
     ACTION_NAMES = ['UP', 'RIGHT', 'DOWN', 'LEFT']
+    MAP_LAYOUTS = ["apartment", "l_shaped", "open_arena", "maze", "random"]
     
     # Cell types
     UNKNOWN = 0
@@ -26,10 +27,10 @@ class RoombaEnvironment:
     DIRTY = 5
     CLEANED = 6
     
-    def __init__(self, width=20, height=15, use_preset_map=True):
+    def __init__(self, width=20, height=15, map_layout="apartment"):
         self.width = width
         self.height = height
-        self.use_preset_map = use_preset_map
+        self.map_layout = map_layout.lower() if map_layout.lower() in self.MAP_LAYOUTS else "apartment"
         
         # RL Agent initialization
         self.rl_agent = QLearningAgent()
@@ -53,15 +54,34 @@ class RoombaEnvironment:
         else:
             self.model_loaded = False
 
+    def set_map_layout(self, layout_name):
+        if layout_name.lower() in self.MAP_LAYOUTS:
+            self.map_layout = layout_name.lower()
+            self.reset()
+
+    def toggle_map_layout(self):
+        curr_idx = self.MAP_LAYOUTS.index(self.map_layout)
+        self.map_layout = self.MAP_LAYOUTS[(curr_idx + 1) % len(self.MAP_LAYOUTS)]
+        self.reset()
+        return self.map_layout
+
     def reset(self):
         """Reset environment to initial state."""
         self.house_layout = np.ones((self.height, self.width)) * self.EMPTY
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
         
-        if self.use_preset_map:
-            self._create_preset_house_layout()
-        else:
+        if self.map_layout == "apartment":
+            self._create_apartment_layout()
+        elif self.map_layout == "l_shaped":
+            self._create_l_shaped_layout()
+        elif self.map_layout == "open_arena":
+            self._create_open_arena_layout()
+        elif self.map_layout == "maze":
+            self._create_maze_layout()
+        elif self.map_layout == "random":
             self._create_random_house_layout()
+        else:
+            self._create_apartment_layout()
         
         self._add_dirt()
         
@@ -94,17 +114,13 @@ class RoombaEnvironment:
         
         self.start_time = time.time()
         self.elapsed_time = 0
-        self.cleaning_mode = "Q-Learning"  # Default to Q-Learning mode
+        self.cleaning_mode = "Q-Learning"
         self.returning_to_dock = False
         
-        # Check if updated model exists
-        if not self.model_loaded and os.path.exists("trained_q_table.pkl"):
-            self.load_rl_model("trained_q_table.pkl")
-            
         return self.get_state()
         
-    def _create_preset_house_layout(self):
-        """Create a preset house layout with rooms and walls"""
+    def _create_apartment_layout(self):
+        """1. Preset Apartment layout."""
         self.house_layout = np.ones((self.height, self.width)) * self.EMPTY
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
         
@@ -153,9 +169,72 @@ class RoombaEnvironment:
         for y in range(12, 14):
             for x in range(16, 19):
                 self.house_layout[y, x] = self.WALL
+
+    def _create_l_shaped_layout(self):
+        """2. L-Shaped Layout: Solid block in top-right creating an L-shaped room."""
+        self.house_layout = np.ones((self.height, self.width)) * self.EMPTY
+        self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
+        
+        for x in range(self.width):
+            self.house_layout[0, x] = self.WALL
+            self.house_layout[self.height-1, x] = self.WALL
+        for y in range(self.height):
+            self.house_layout[y, 0] = self.WALL
+            self.house_layout[y, self.width-1] = self.WALL
+            
+        # Top-right cutout block
+        self.house_layout[1:8, 10:19] = self.WALL
+        # Divider with door
+        self.house_layout[8:14, 9] = self.WALL
+        self.house_layout[10, 9] = self.EMPTY
+        # Obstacle pillars
+        self.house_layout[3:5, 4:6] = self.WALL
+        self.house_layout[11:13, 14:16] = self.WALL
+
+    def _create_open_arena_layout(self):
+        """3. Open Arena: Large room with 4 symmetric obstacle pillars."""
+        self.house_layout = np.ones((self.height, self.width)) * self.EMPTY
+        self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
+        
+        for x in range(self.width):
+            self.house_layout[0, x] = self.WALL
+            self.house_layout[self.height-1, x] = self.WALL
+        for y in range(self.height):
+            self.house_layout[y, 0] = self.WALL
+            self.house_layout[y, self.width-1] = self.WALL
+            
+        # 4 Pillars
+        self.house_layout[3:6, 5:8] = self.WALL
+        self.house_layout[3:6, 12:15] = self.WALL
+        self.house_layout[9:12, 5:8] = self.WALL
+        self.house_layout[9:12, 12:15] = self.WALL
+
+    def _create_maze_layout(self):
+        """4. Maze Layout: Winding corridors testing advanced obstacle navigation."""
+        self.house_layout = np.ones((self.height, self.width)) * self.EMPTY
+        self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
+        
+        for x in range(self.width):
+            self.house_layout[0, x] = self.WALL
+            self.house_layout[self.height-1, x] = self.WALL
+        for y in range(self.height):
+            self.house_layout[y, 0] = self.WALL
+            self.house_layout[y, self.width-1] = self.WALL
+            
+        # Horizontal corridors
+        self.house_layout[3, 1:16] = self.WALL
+        self.house_layout[6, 4:19] = self.WALL
+        self.house_layout[9, 1:16] = self.WALL
+        self.house_layout[12, 4:19] = self.WALL
+        
+        # Doorways
+        self.house_layout[1:4, 7] = self.WALL
+        self.house_layout[2, 7] = self.EMPTY
+        self.house_layout[7:10, 12] = self.WALL
+        self.house_layout[8, 12] = self.EMPTY
     
     def _create_random_house_layout(self):
-        """Create a random house layout with rooms and walls"""
+        """5. Procedural Random Layout."""
         self.house_layout = np.ones((self.height, self.width)) * self.EMPTY
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
         
@@ -184,7 +263,7 @@ class RoombaEnvironment:
                 door_pos = random.randint(start_y + 1, start_y + wall_length - 2)
                 self.house_layout[door_pos, x] = self.EMPTY
         
-        for _ in range(10):
+        for _ in range(8):
             furniture_width = random.randint(1, 3)
             furniture_height = random.randint(1, 3)
             x = random.randint(1, self.width - furniture_width - 1)
@@ -203,7 +282,6 @@ class RoombaEnvironment:
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
     
     def calculate_coverage(self):
-        """Calculate the percentage of dirty cells that have been cleaned"""
         total_dirty = np.sum(self.house_layout == self.DIRTY) + self.cleaned_cells
         if total_dirty == 0:
             return 1.0
@@ -222,7 +300,6 @@ class RoombaEnvironment:
         return tuple(sensors)
 
     def _find_nearest_dirt_vector(self):
-        """Find direction to nearest dirt."""
         dirty_indices = np.argwhere(self.house_layout == self.DIRTY)
         if len(dirty_indices) == 0:
             return (0, 0)
@@ -236,7 +313,6 @@ class RoombaEnvironment:
         return (sign_x, sign_y)
 
     def get_battery_category(self):
-        """Discretize battery into 4 bins."""
         if self.battery_level <= 20.0:
             return 0  # CRITICAL
         elif self.battery_level <= 45.0:
@@ -283,6 +359,7 @@ class RoombaEnvironment:
             'moves': self.moves,
             'elapsed_time': self.elapsed_time,
             'cleaning_mode': self.cleaning_mode,
+            'map_layout': self.map_layout,
             'returning_to_dock': self.returning_to_dock,
             'q_values': q_vals,
             'q_states_count': len(self.rl_agent.q_table),
@@ -290,7 +367,6 @@ class RoombaEnvironment:
         }
     
     def update_battery(self, action_taken=True):
-        """Update battery level based on charging status"""
         if self.is_at_charging_dock():
             self.is_charging = True
             self.battery_level = min(100.0, self.battery_level + self.charging_rate)
@@ -306,7 +382,6 @@ class RoombaEnvironment:
         return self.battery_level < self.low_battery_threshold
     
     def step(self, action):
-        """Take an action and return new state, reward, and done flag"""
         self.facing = action
         self.last_action = action
         self.animation_progress = 0
@@ -350,14 +425,11 @@ class RoombaEnvironment:
             return self.get_state(), -2.0, False
     
     def find_path_to_charging_dock(self):
-        """Calculate path to the charging dock using A*"""
         if self.is_at_charging_dock():
             self.optimal_path = []
             return True
-        
         start = self.robot_pos
         goal = self.charging_dock_pos
-        
         open_set = []
         heapq.heappush(open_set, (0, start))
         came_from = {}
@@ -368,7 +440,6 @@ class RoombaEnvironment:
         while open_set:
             current = heapq.heappop(open_set)[1]
             open_set_hash.remove(current)
-            
             if current == goal:
                 path = []
                 while current in came_from:
@@ -379,7 +450,6 @@ class RoombaEnvironment:
                 self.optimal_path = path
                 self.target_position = goal
                 return True
-            
             for dx, dy in self.ACTIONS:
                 neighbor = (current[0] + dx, current[1] + dy)
                 if (0 <= neighbor[0] < self.width and 0 <= neighbor[1] < self.height and 
@@ -392,15 +462,12 @@ class RoombaEnvironment:
                         if neighbor not in open_set_hash:
                             heapq.heappush(open_set, (f_score[neighbor], neighbor))
                             open_set_hash.add(neighbor)
-        
         self.optimal_path = []
         return False
     
     def get_next_move_to_charging_dock(self):
-        """Get the next move to follow path to charging dock"""
         if self.is_at_charging_dock():
             return None
-        
         if not self.optimal_path or len(self.optimal_path) <= 1:
             success = self.find_path_to_charging_dock()
             if not success or not self.optimal_path:
@@ -410,7 +477,6 @@ class RoombaEnvironment:
                     if 0 <= nx < self.width and 0 <= ny < self.height and self.house_layout[ny, nx] != self.WALL:
                         valid_actions.append(i)
                 return random.choice(valid_actions) if valid_actions else None
-        
         if len(self.optimal_path) > 1:
             next_pos = self.optimal_path[1]
             dx = next_pos[0] - self.robot_pos[0]
@@ -424,21 +490,17 @@ class RoombaEnvironment:
         return abs(a[0] - b[0]) + abs(a[1] - b[1])
     
     def auto_clean(self):
-        """Greedy heuristic cleaning"""
         if self.is_battery_low() and not self.is_at_charging_dock():
             self.returning_to_dock = True
             next_move = self.get_next_move_to_charging_dock()
             if next_move is not None:
                 return next_move
-        
         if self.is_at_charging_dock() and self.battery_level > 90:
             self.returning_to_dock = False
-        
         if self.returning_to_dock:
             next_move = self.get_next_move_to_charging_dock()
             if next_move is not None:
                 return next_move
-        
         valid_actions = []
         dirty_actions = []
         for i, (dx, dy) in enumerate(self.ACTIONS):
@@ -447,7 +509,6 @@ class RoombaEnvironment:
                 valid_actions.append(i)
                 if self.house_layout[ny, nx] == self.DIRTY:
                     dirty_actions.append(i)
-        
         if dirty_actions:
             return random.choice(dirty_actions)
         elif valid_actions:
@@ -466,11 +527,9 @@ class RoombaEnvironment:
         return None
     
     def spot_clean(self):
-        """Spot clean"""
         if self.is_battery_low() and not self.is_at_charging_dock():
             self.returning_to_dock = True
             return self.get_next_move_to_charging_dock()
-        
         dirty_actions = []
         for i, (dx, dy) in enumerate(self.ACTIONS):
             nx, ny = self.robot_pos[0] + dx, self.robot_pos[1] + dy
@@ -478,7 +537,6 @@ class RoombaEnvironment:
                 dirty_actions.append(i)
         if dirty_actions:
             return random.choice(dirty_actions)
-        
         valid_actions = []
         for i, (dx, dy) in enumerate(self.ACTIONS):
             nx, ny = self.robot_pos[0] + dx, self.robot_pos[1] + dy
@@ -490,15 +548,12 @@ class RoombaEnvironment:
         return None
     
     def edge_clean(self):
-        """Edge wall-following clean"""
         if self.is_battery_low() and not self.is_at_charging_dock():
             self.returning_to_dock = True
             return self.get_next_move_to_charging_dock()
-        
         right_direction = (self.facing + 1) % 4
         dx, dy = self.ACTIONS[right_direction]
         right_x, right_y = self.robot_pos[0] + dx, self.robot_pos[1] + dy
-        
         has_wall_on_right = (
             right_x < 0 or right_x >= self.width or
             right_y < 0 or right_y >= self.height or
@@ -515,12 +570,10 @@ class RoombaEnvironment:
             return right_direction
 
     def q_learning_action(self):
-        """Action selected by trained Q-Learning policy"""
         rl_state = self.get_rl_state()
         return self.rl_agent.get_action(rl_state, training=False)
     
     def get_action_auto(self):
-        """Get the next action based on cleaning mode"""
         if self.cleaning_mode == "Q-Learning":
             return self.q_learning_action()
         elif self.cleaning_mode == "Auto":
@@ -533,7 +586,6 @@ class RoombaEnvironment:
             return None
     
     def toggle_cleaning_mode(self):
-        """Toggle between cleaning modes"""
         modes = ["Q-Learning", "Auto", "Spot", "Edge", "Manual"]
         current_index = modes.index(self.cleaning_mode) if self.cleaning_mode in modes else 0
         self.cleaning_mode = modes[(current_index + 1) % len(modes)]
@@ -555,21 +607,23 @@ class RoombaVisualizer:
     LIGHT_BROWN = (210, 180, 140)
     TEAL = (0, 140, 140)
     PURPLE = (142, 68, 173)
+    ORANGE = (230, 126, 34)
     
     # Button colors
     BUTTON_BLUE = (52, 120, 220)
     BUTTON_GREEN = (40, 167, 69)
     BUTTON_RED = (220, 53, 69)
     BUTTON_PURPLE = (128, 0, 128)
+    BUTTON_TEAL = (0, 130, 130)
     
     def __init__(self, cell_size=40):
         pygame.init()
         pygame.font.init()
         
         self.cell_size = cell_size
-        self.font = pygame.font.SysFont('Arial', 20, bold=True)
-        self.small_font = pygame.font.SysFont('Arial', 14)
-        self.button_font = pygame.font.SysFont('Arial', 15, bold=True)
+        self.font = pygame.font.SysFont('Arial', 18, bold=True)
+        self.small_font = pygame.font.SysFont('Arial', 13)
+        self.button_font = pygame.font.SysFont('Arial', 14, bold=True)
         
         self.robot_images = self.load_robot_images()
         self.screen = None
@@ -613,10 +667,10 @@ class RoombaVisualizer:
         self.height = env.height
         grid_width = self.width * self.cell_size
         grid_height = self.height * self.cell_size
-        panel_width = 320
+        panel_width = 330
         
         window_width = grid_width + panel_width
-        window_height = max(grid_height, 640)
+        window_height = max(grid_height, 660)
         
         self.screen = pygame.display.set_mode((window_width, window_height))
         pygame.display.set_caption("Roomba Reinforcement Learning Simulator")
@@ -626,23 +680,34 @@ class RoombaVisualizer:
         self.panel_x = grid_width
         self.panel_y = 0
         
-        self.setup_control_buttons(panel_width)
+        self.setup_control_buttons(panel_width, env)
         self.path = [(env.robot_pos[0], env.robot_pos[1])]
     
-    def setup_control_buttons(self, panel_width):
+    def setup_control_buttons(self, panel_width, env):
         button_width = panel_width - 40
-        button_height = 36
-        button_spacing = 8
-        y_pos = 15
+        button_height = 32
+        button_spacing = 6
+        y_pos = 12
         
+        # Mode Button
         self.buttons['mode'] = {
             'rect': pygame.Rect(self.panel_x + 20, y_pos, button_width, button_height),
             'color': self.BUTTON_PURPLE,
-            'text': 'Mode: Q-Learning',
+            'text': f"Mode: {env.cleaning_mode}",
             'action': 'toggle_mode'
         }
         y_pos += button_height + button_spacing
         
+        # Map Layout Button
+        self.buttons['map'] = {
+            'rect': pygame.Rect(self.panel_x + 20, y_pos, button_width, button_height),
+            'color': self.BUTTON_TEAL,
+            'text': f"Map: {env.map_layout.replace('_', ' ').title()}",
+            'action': 'toggle_map'
+        }
+        y_pos += button_height + button_spacing
+        
+        # Path Button
         self.buttons['path'] = {
             'rect': pygame.Rect(self.panel_x + 20, y_pos, button_width, button_height),
             'color': self.BUTTON_GREEN,
@@ -651,6 +716,7 @@ class RoombaVisualizer:
         }
         y_pos += button_height + button_spacing
         
+        # Reset Button
         self.buttons['reset'] = {
             'rect': pygame.Rect(self.panel_x + 20, y_pos, button_width, button_height),
             'color': self.BUTTON_RED,
@@ -658,9 +724,9 @@ class RoombaVisualizer:
             'action': 'reset'
         }
         
-        control_size = 50
+        control_size = 45
         control_center_x = self.panel_x + panel_width // 2
-        control_center_y = 570
+        control_center_y = 590
         
         self.control_buttons['up'] = {'rect': pygame.Rect(control_center_x - control_size//2, control_center_y - control_size, control_size, control_size), 'color': self.BUTTON_BLUE, 'text': '↑', 'action': 0}
         self.control_buttons['right'] = {'rect': pygame.Rect(control_center_x + control_size//2, control_center_y - control_size//2, control_size, control_size), 'color': self.BUTTON_BLUE, 'text': '→', 'action': 1}
@@ -721,42 +787,44 @@ class RoombaVisualizer:
         for b_name, b_data in self.buttons.items():
             if b_name == 'mode':
                 b_data['text'] = f"Mode: {state['cleaning_mode']}"
+            elif b_name == 'map':
+                b_data['text'] = f"Map: {state['map_layout'].replace('_', ' ').title()}"
             self.draw_button(b_data)
         
-        y_pos = 150
+        y_pos = 170
         
         # Status Card
-        card_rect = pygame.Rect(self.panel_x + 15, y_pos, 290, 165)
+        card_rect = pygame.Rect(self.panel_x + 15, y_pos, 300, 160)
         pygame.draw.rect(self.screen, self.WHITE, card_rect, border_radius=8)
         pygame.draw.rect(self.screen, self.GRAY, card_rect, 1, border_radius=8)
         
-        card_y = y_pos + 10
+        card_y = y_pos + 8
         # Battery
         bat = state['battery_level']
         bat_color = self.GREEN if bat > 20 else self.RED
         b_txt = self.font.render(f"Battery: {bat:.1f}%", True, bat_color)
         self.screen.blit(b_txt, (self.panel_x + 25, card_y))
-        card_y += 25
+        card_y += 24
         
         # Battery Bar
-        pygame.draw.rect(self.screen, self.GRAY, (self.panel_x + 25, card_y, 270, 12), border_radius=4)
-        fill_w = int(268 * (bat / 100))
+        pygame.draw.rect(self.screen, self.GRAY, (self.panel_x + 25, card_y, 280, 11), border_radius=4)
+        fill_w = int(278 * (bat / 100))
         if fill_w > 0:
-            pygame.draw.rect(self.screen, bat_color, (self.panel_x + 26, card_y + 1, fill_w, 10), border_radius=3)
-        card_y += 22
+            pygame.draw.rect(self.screen, bat_color, (self.panel_x + 26, card_y + 1, fill_w, 9), border_radius=3)
+        card_y += 20
         
         # Coverage
         cov = state['coverage'] * 100
         c_txt = self.font.render(f"Coverage: {cov:.1f}%", True, self.BLACK)
         self.screen.blit(c_txt, (self.panel_x + 25, card_y))
-        card_y += 25
+        card_y += 24
         
         # Coverage Bar
-        pygame.draw.rect(self.screen, self.GRAY, (self.panel_x + 25, card_y, 270, 12), border_radius=4)
-        cov_w = int(268 * (cov / 100))
+        pygame.draw.rect(self.screen, self.GRAY, (self.panel_x + 25, card_y, 280, 11), border_radius=4)
+        cov_w = int(278 * (cov / 100))
         if cov_w > 0:
-            pygame.draw.rect(self.screen, self.BLUE, (self.panel_x + 26, card_y + 1, cov_w, 10), border_radius=3)
-        card_y += 20
+            pygame.draw.rect(self.screen, self.BLUE, (self.panel_x + 26, card_y + 1, cov_w, 9), border_radius=3)
+        card_y += 18
         
         # Stats row
         st_txt = self.small_font.render(f"Cleaned: {state['cleaned_cells']}/{state['total_dirty_cells']}  |  Moves: {state['moves']}", True, self.DARK_GRAY)
@@ -773,26 +841,26 @@ class RoombaVisualizer:
         stat_s = self.small_font.render(status_str, True, self.TEAL)
         self.screen.blit(stat_s, (self.panel_x + 25, card_y))
         
-        y_pos += 180
+        y_pos += 175
         
-        # RL Telemetry Card (Live Q-Values)
-        q_card = pygame.Rect(self.panel_x + 15, y_pos, 290, 160)
+        # RL Telemetry Card
+        q_card = pygame.Rect(self.panel_x + 15, y_pos, 300, 155)
         pygame.draw.rect(self.screen, self.WHITE, q_card, border_radius=8)
         pygame.draw.rect(self.screen, self.GRAY, q_card, 1, border_radius=8)
         
         q_title = self.font.render("Q-Learning Agent Telemetry", True, self.PURPLE)
-        self.screen.blit(q_title, (self.panel_x + 25, y_pos + 10))
+        self.screen.blit(q_title, (self.panel_x + 25, y_pos + 8))
         
-        model_st = "Model: Trained Q-Table Loaded" if state.get('model_loaded') else "Model: Untrained (run train.py)"
+        model_st = "Model: Trained Q-Table Loaded" if state.get('model_loaded') else "Model: Untrained"
         m_color = self.GREEN if state.get('model_loaded') else self.RED
         m_surf = self.small_font.render(f"{model_st} ({state.get('q_states_count', 0)} states)", True, m_color)
-        self.screen.blit(m_surf, (self.panel_x + 25, y_pos + 35))
+        self.screen.blit(m_surf, (self.panel_x + 25, y_pos + 32))
         
         q_vals = state.get('q_values', np.zeros(4))
         best_act = int(np.argmax(q_vals)) if len(q_vals) == 4 else -1
         
         action_names = ["UP", "RIGHT", "DOWN", "LEFT"]
-        qy = y_pos + 58
+        qy = y_pos + 54
         for i, name in enumerate(action_names):
             val = q_vals[i]
             is_best = (i == best_act)
@@ -820,6 +888,11 @@ class RoombaVisualizer:
                     mode = env.toggle_cleaning_mode()
                     button_data['text'] = f"Mode: {mode}"
                     return True
+                elif button_data['action'] == 'toggle_map':
+                    new_map = env.toggle_map_layout()
+                    button_data['text'] = f"Map: {new_map.replace('_', ' ').title()}"
+                    self.path = [(env.robot_pos[0], env.robot_pos[1])]
+                    return True
                 elif button_data['action'] == 'toggle_path':
                     self.show_path = not self.show_path
                     button_data['text'] = "Show Path" if not self.show_path else "Hide Path"
@@ -841,9 +914,10 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description="Roomba RL Simulation & Telemetry Visualizer")
     parser.add_argument("--model", type=str, default="trained_q_table.pkl", help="Path to trained Q-table model")
+    parser.add_argument("--map", type=str, default="apartment", choices=["apartment", "l_shaped", "open_arena", "maze", "random"], help="Room layout shape")
     args = parser.parse_args()
 
-    env = RoombaEnvironment(width=20, height=15, use_preset_map=True)
+    env = RoombaEnvironment(width=20, height=15, map_layout=args.map)
     if args.model != "trained_q_table.pkl" and os.path.exists(args.model):
         env.load_rl_model(args.model)
         

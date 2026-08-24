@@ -6,13 +6,15 @@ from reward_config import RewardConfig, get_reward_profile
 
 class RoombaEnvironment:
     """
-    High-Performance, RL-ready Roomba Environment with Reward Shaping.
+    High-Performance, RL-ready Roomba Environment with Multiple Map Shapes and Reward Shaping.
     Supports both fast headless training and Pygame visualization.
     """
     
     # Action space: 0: UP, 1: RIGHT, 2: DOWN, 3: LEFT
     ACTIONS = [(0, -1), (1, 0), (0, 1), (-1, 0)]
     ACTION_NAMES = ['UP', 'RIGHT', 'DOWN', 'LEFT']
+    
+    MAP_LAYOUTS = ["apartment", "l_shaped", "open_arena", "maze", "random"]
     
     # Cell types
     UNKNOWN = 0
@@ -23,10 +25,10 @@ class RoombaEnvironment:
     DIRTY = 5
     CLEANED = 6
     
-    def __init__(self, width=20, height=15, use_preset_map=True, max_steps=600, reward_config=None):
+    def __init__(self, width=20, height=15, map_layout="apartment", max_steps=600, reward_config=None):
         self.width = width
         self.height = height
-        self.use_preset_map = use_preset_map
+        self.map_layout = map_layout.lower() if map_layout.lower() in self.MAP_LAYOUTS else "apartment"
         self.max_steps = max_steps
         
         # Reward shaping configuration
@@ -38,21 +40,42 @@ class RoombaEnvironment:
             self.rewards = get_reward_profile("balanced")
             
         self.charging_dock_pos = (1, 1)
-        self.battery_drain_rate = 0.15   # Drain per move step
-        self.charging_rate = 1.0         # Charge rate at dock
+        self.battery_drain_rate = 0.15
+        self.charging_rate = 1.0
         self.low_battery_threshold = 25.0
         
         self.reset()
+
+    def set_map_layout(self, layout_name):
+        """Set the map layout name and reset."""
+        if layout_name.lower() in self.MAP_LAYOUTS:
+            self.map_layout = layout_name.lower()
+            self.reset()
+
+    def toggle_map_layout(self):
+        """Cycle to the next map layout."""
+        curr_idx = self.MAP_LAYOUTS.index(self.map_layout)
+        self.map_layout = self.MAP_LAYOUTS[(curr_idx + 1) % len(self.MAP_LAYOUTS)]
+        self.reset()
+        return self.map_layout
 
     def reset(self):
         """Reset environment to initial state."""
         self.house_layout = np.ones((self.height, self.width), dtype=np.int32) * self.EMPTY
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
         
-        if self.use_preset_map:
-            self._create_preset_house_layout()
-        else:
+        if self.map_layout == "apartment":
+            self._create_apartment_layout()
+        elif self.map_layout == "l_shaped":
+            self._create_l_shaped_layout()
+        elif self.map_layout == "open_arena":
+            self._create_open_arena_layout()
+        elif self.map_layout == "maze":
+            self._create_maze_layout()
+        elif self.map_layout == "random":
             self._create_random_house_layout()
+        else:
+            self._create_apartment_layout()
             
         self._add_dirt()
         
@@ -85,8 +108,8 @@ class RoombaEnvironment:
         
         return self.get_rl_state()
 
-    def _create_preset_house_layout(self):
-        """Create preset house layout with rooms, doors, and furniture."""
+    def _create_apartment_layout(self):
+        """1. Preset Apartment: Multi-room layout with hallway and bedrooms."""
         self.house_layout.fill(self.EMPTY)
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
         
@@ -116,14 +139,77 @@ class RoombaEnvironment:
         self.house_layout[4, 11:18] = self.WALL
         self.house_layout[4, 14] = self.EMPTY
         
-        # Furniture (sofa, kitchen table, beds)
+        # Furniture
         self.house_layout[3, 2:6] = self.WALL
         self.house_layout[3:5, 12:14] = self.WALL
         self.house_layout[12:14, 3:7] = self.WALL
         self.house_layout[12:14, 16:19] = self.WALL
 
+    def _create_l_shaped_layout(self):
+        """2. L-Shaped Layout: Solid block in top-right creating an L-shaped corridor & hall."""
+        self.house_layout.fill(self.EMPTY)
+        self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
+        
+        # Outer walls
+        self.house_layout[0, :] = self.WALL
+        self.house_layout[self.height - 1, :] = self.WALL
+        self.house_layout[:, 0] = self.WALL
+        self.house_layout[:, self.width - 1] = self.WALL
+        
+        # Solid cutout block in top-right (creates the L-shape)
+        self.house_layout[1:8, 10:19] = self.WALL
+        
+        # Divider wall in bottom section with doorway
+        self.house_layout[8:14, 9] = self.WALL
+        self.house_layout[10, 9] = self.EMPTY
+        
+        # Interior furniture pillars
+        self.house_layout[3:5, 4:6] = self.WALL
+        self.house_layout[11:13, 14:16] = self.WALL
+
+    def _create_open_arena_layout(self):
+        """3. Open Arena: Large open floor with 4 symmetric obstacle blocks."""
+        self.house_layout.fill(self.EMPTY)
+        self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
+        
+        # Outer walls
+        self.house_layout[0, :] = self.WALL
+        self.house_layout[self.height - 1, :] = self.WALL
+        self.house_layout[:, 0] = self.WALL
+        self.house_layout[:, self.width - 1] = self.WALL
+        
+        # 4 Symmetric Obstacle Pillars
+        self.house_layout[3:6, 5:8] = self.WALL
+        self.house_layout[3:6, 12:15] = self.WALL
+        self.house_layout[9:12, 5:8] = self.WALL
+        self.house_layout[9:12, 12:15] = self.WALL
+
+    def _create_maze_layout(self):
+        """4. Maze Layout: Winding corridors testing advanced dead-end navigation."""
+        self.house_layout.fill(self.EMPTY)
+        self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
+        
+        # Outer walls
+        self.house_layout[0, :] = self.WALL
+        self.house_layout[self.height - 1, :] = self.WALL
+        self.house_layout[:, 0] = self.WALL
+        self.house_layout[:, self.width - 1] = self.WALL
+        
+        # Horizontal corridor walls
+        self.house_layout[3, 1:16] = self.WALL
+        self.house_layout[6, 4:19] = self.WALL
+        self.house_layout[9, 1:16] = self.WALL
+        self.house_layout[12, 4:19] = self.WALL
+        
+        # Vertical connectors with doorways
+        self.house_layout[1:4, 7] = self.WALL
+        self.house_layout[2, 7] = self.EMPTY
+        
+        self.house_layout[7:10, 12] = self.WALL
+        self.house_layout[8, 12] = self.EMPTY
+
     def _create_random_house_layout(self):
-        """Create random house layout."""
+        """5. Procedural Random: Randomly generated wall segments and doors."""
         self.house_layout.fill(self.EMPTY)
         self.house_layout[self.charging_dock_pos[1], self.charging_dock_pos[0]] = self.CHARGING_DOCK
         
@@ -132,7 +218,6 @@ class RoombaEnvironment:
         self.house_layout[:, 0] = self.WALL
         self.house_layout[:, self.width - 1] = self.WALL
         
-        # 4 random dividers
         for _ in range(4):
             if random.random() < 0.5:
                 y = random.randint(3, self.height - 4)
@@ -178,7 +263,6 @@ class RoombaEnvironment:
         nearest_idx = np.argmin(dists)
         
         nearest_dy, nearest_dx = diffs[nearest_idx]
-        
         sign_x = 1 if nearest_dx > 0 else (-1 if nearest_dx < 0 else 0)
         sign_y = 1 if nearest_dy > 0 else (-1 if nearest_dy < 0 else 0)
         return (sign_x, sign_y)
@@ -192,7 +276,7 @@ class RoombaEnvironment:
             if 0 <= nx < self.width and 0 <= ny < self.height:
                 sensors.append(1 if self.house_layout[ny, nx] == self.WALL else 0)
             else:
-                sensors.append(1)  # Out of bounds treated as wall
+                sensors.append(1)
         return tuple(sensors)
 
     def get_battery_category(self):
@@ -344,6 +428,7 @@ class RoombaEnvironment:
             'moves': self.moves,
             'elapsed_time': time.time() - self.start_time,
             'cleaning_mode': self.cleaning_mode,
+            'map_layout': self.map_layout,
             'returning_to_dock': self.returning_to_dock,
             'wall_bumps': self.wall_bumps
         }
